@@ -659,21 +659,48 @@ window.__ModuleLoader__.load({
 
       /**
        * @param nav - sidebar panel-list nav.
-       * @returns the normally rendered panel-row buttons, excluding the More launcher.
+       * @returns the normally rendered panel-row buttons, excluding the More launcher
+       *   and the plugin's own injected switch row.
        */
       function panelRows(nav) {
         return Array.from(nav.querySelectorAll('button')).filter(
-          (button) => button.getAttribute('aria-haspopup') !== 'menu' && button.getAttribute('aria-expanded') === null,
+          (button) =>
+            button.closest(`[${TOGGLE_ATTR}]`) === null &&
+            button.getAttribute('aria-haspopup') !== 'menu' &&
+            button.getAttribute('aria-expanded') === null,
         );
       }
 
       /**
-       * @param rows - panel-row buttons.
-       * @returns the 自动化任务 row when present, else the second (then first) row.
+       * @param nav - sidebar panel-list nav.
+       * @param element - a panel-row button rendered inside `nav`.
+       * @returns the direct child of `nav` that carries that row: the row wrapper
+       *   on builds that wrap rows (`.panelEntry`, itself a flex box), or the
+       *   button itself on builds that render rows bare. Inserting next to the
+       *   wrapper keeps the injected row a sibling of the panel rows; inserting
+       *   next to the button would nest it inside the wrapper's flex line and
+       *   squeeze the row it was placed after.
        */
-      function anchorRow(rows) {
+      function rowHost(nav, element) {
+        if (!nav.contains(element)) return element;
+        let node = element;
+        while (node.parentElement !== null && node.parentElement !== nav) {
+          if (node.parentElement === document.body || node.parentElement === document.documentElement) break;
+          node = node.parentElement;
+        }
+        return node;
+      }
+
+      /**
+       * @param nav - sidebar panel-list nav.
+       * @param rows - panel-row buttons.
+       * @returns the 自动化任务 row when present, else the last rendered row,
+       *   paired with the nav child that carries it.
+       */
+      function anchorRow(nav, rows) {
         const automation = rows.find((row) => /自动化|Automation|Schedul/i.test(row.getAttribute('aria-label') ?? ''));
-        return automation ?? rows[1] ?? rows[0];
+        const button = automation ?? rows[rows.length - 1];
+        return button === undefined ? undefined : { button, host: rowHost(nav, button) };
       }
 
       /** Create/refresh the injected switch row; harmless when the nav is absent. */
@@ -682,10 +709,12 @@ window.__ModuleLoader__.load({
         if (nav === null) return;
         const rows = panelRows(nav);
         if (rows.length === 0) return;
-        const anchor = anchorRow(rows);
+        const anchor = anchorRow(nav, rows);
         if (anchor === undefined) return;
+        /** The nav child owning the anchor row: a row wrapper on current builds. */
+        const host = anchor.host;
 
-        const classes = captureClasses(anchor);
+        const classes = captureClasses(anchor.button);
         const compact = nav.getBoundingClientRect().width < 90;
         const nextLayout = { ...classes, compact };
         const currentLayout = layout.getSnapshot();
@@ -703,12 +732,16 @@ window.__ModuleLoader__.load({
           container.setAttribute(TOGGLE_ATTR, '');
           if (compact) container.classList.add('spc-archive-compact');
           if (root === null) root = createRoot(container);
-          anchor.parentNode.insertBefore(container, anchor.nextSibling);
-          insertedAfter = anchor;
+          host.parentNode.insertBefore(container, host.nextSibling);
+          insertedAfter = host;
           root.render(h(ArchiveVisibilityHost, { controller }));
-        } else if (insertedAfter !== anchor || container.previousSibling !== anchor) {
-          anchor.parentNode.insertBefore(container, anchor.nextSibling);
-          insertedAfter = anchor;
+        } else if (
+          insertedAfter !== host ||
+          container.previousSibling !== host ||
+          container.parentElement !== host.parentNode
+        ) {
+          host.parentNode.insertBefore(container, host.nextSibling);
+          insertedAfter = host;
         }
         if (currentLayout.compact !== compact) {
           container.classList.toggle('spc-archive-compact', compact);

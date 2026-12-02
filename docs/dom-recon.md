@@ -1,4 +1,4 @@
-# Sidebar DOM reconnaissance (DSH Web 0.2.1-rc.3)
+# Sidebar DOM reconnaissance (DSH Web 0.2.1-rc.3, re-verified on 0.2.2-rc.5)
 
 Verified with Playwright against an isolated DSH Web instance (`test/e2e/`). These
 are the browser contracts the plugin relies on, recorded because the sidebar panel
@@ -10,10 +10,11 @@ does expose an official slot, but a panel entry navigates instead of toggling).
 | Surface | Selector / fact |
 | --- | --- |
 | Panel list nav | `nav[class*="panelList"]` (`aria-label="全局面板"`), a `list` slot `sidebar.panellist`; rows are `button` elements in slot order (`plugins` forced first, then `order` ascending: 自动化任务 `order: 10`, 更多 launcher last). |
-| Panel row | `button` with class token ending `_panelRow` (min-height 36px, `padding:7px 8px`, `gap:8px`, `margin:0 2px`, hover `--dsw-alias-interactive-bg-hover`); the More launcher has `aria-haspopup="menu"` / `aria-expanded` and is excluded. |
+| Panel row | `button` with class token ending `_panelRow`; the More launcher has `aria-haspopup="menu"` / `aria-expanded` and is excluded. Geometry differs per build — 0.2.1: min-height 36px, `padding:7px 8px`, `gap:8px`, `margin:0 2px`; 0.2.2: min-height 32px, `padding:5px 9px`, `border-inline:3px solid transparent`, radius 12px, and the row button is no longer a direct child of the nav. |
+| Row wrapper (0.2.2+) | Every panel row is wrapped in `div.panelEntry` (`display:flex`, `border-inline:3px solid transparent`), which also carries the active fill (`_panelEntryActive`) and the pin/unpin button (`_panelUnpin`); a wide row additionally has `_panelEntryWide`, whose `> *:first-child{flex:1;min-width:0}` and `.panelRow{padding-right:38px}` rules are what squeeze a second child placed beside the row. The nav child is therefore the entry, not the button — insert relative to the entry (`anchorRow(nav, rows).host`). |
 | Glyph / title spans | First span has class token ending `_panelGlyph` (16/18px icon); wide layout adds a second span ending `_panelTitle`. Both class names are hashed per build, so the plugin captures them from a live row instead of hard-coding. |
 | Collapsed rail | Sidebar root carries a class token ending `_collapsed`; panel rows become 36×36 icon-only buttons. The plugin measures the nav width (`< 90px` = compact) and renders the switch icon-only there. |
-| Injected switch | Container `[data-session-cleaner-archive-toggle]` inserted directly after the 自动化任务 row; it reuses the captured panel-row classes and renders `button[role="switch"]` with `aria-checked` + a pill switch. A `MutationObserver` re-inserts it if React re-renders the nav. |
+| Injected switch | Container `[data-session-cleaner-archive-toggle]` inserted directly after the nav child that owns the 自动化任务 row (the `div.panelEntry` on 0.2.2+, the button on 0.2.1) — never beside the button, or it becomes a second flex item inside the wrapper; when 自动化任务 is unpinned into the More menu the host falls back to the last rendered row. It reuses the captured panel-row classes and renders `button[role="switch"]` with `aria-checked` + a pill switch. A `MutationObserver` re-inserts it if React re-renders the nav. |
 
 ## Sidebar session tree
 

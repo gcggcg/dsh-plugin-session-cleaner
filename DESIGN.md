@@ -156,6 +156,17 @@ list replaces it.
   - capture the live panel-row CSS-module class names (row / glyph / title) from an
     existing row so the injected row matches the surrounding rows in wide and collapsed
     rails without hard-coding hashed names;
+  - **anchor on the nav child, never on the row button.** Up to 0.2.1-rc.x the row button
+    was a direct child of the nav, so `anchor.parentNode` was the nav. From 0.2.2-rc.x every
+    panel row is wrapped in `div.panelEntry` (a flex box that adds the pin/unpin affordance
+    and the More menu), so the same expression nests the injected row *inside* that wrapper:
+    `.panelEntry{display:flex}` + `.panelEntryWide > *:first-child{flex:1;min-width:0}`
+    then squeeze the real row's title to an ellipsis and the two render on one line
+    ("显示归档会话" placed over 自动化任务). Walk up from the button until the parent is the
+    nav and insert after that host; the invariant `container.parentElement === host.parentNode`
+    is re-checked on every reconcile, so a wrapper introduced by a future build is corrected
+    instead of nested. When no 自动化任务 row is rendered (unpinned into the More menu) the
+    host falls back to the last rendered row, keeping the switch at the end of the list;
   - render a `button[role="switch"]` with `aria-checked`, localized aria-label
     (`archive.show` / `archive.hide`) and a pill switch; marker container
     `[data-session-cleaner-archive-toggle]`, kept in place by the observer if React
@@ -255,6 +266,12 @@ list replaces it.
   cache behind, and the id grammar rejected valid bare-uuid session ids; both fixed.
   (3) The per-workspace menu toggle was replaced by the single global sidebar switch
   (0.2.0) after the user reported it needed repeat clicks.
+  (4) 0.2.1 — DSH 0.2.2-rc.5 wrapped every panel row in `div.panelEntry`, so the switch row
+  was inserted into that wrapper and rendered on the same line as 自动化任务. The row now
+  anchors on the nav child that owns the row wrapper, and the placement is re-asserted on
+  every reconcile (see "Feature 2"). No DSH API changed: `sidebar.panellist`,
+  `sidebar.workspaces.session.menu.item`, `setArchivedFilter` and the
+  `dsh.workspace.view.v5` store are all unchanged in 0.2.2-rc.5.
 - Tests (post-fix, all green): `node smoke.mjs` 8/8, `npm test` 44/44,
   `npm run test:e2e` 11/11, optional `npm run test:desktop` 9/9.
 - Recon facts the implementation depends on are recorded in

@@ -67,6 +67,8 @@ dsh plugin --profile web add link:<本仓库绝对路径>     # 本地开发
 ## 兼容性
 
 - DSH `>=0.2.1-rc.3 <0.3.0-0`（内置 workspace 菜单与 Session 存储布局按该版本实现）。
+  0.2.2 起 DSH 把侧栏每个面板行包进了 `div.panelEntry`（新增钉住/收起与「更多」菜单），插件按
+  「`nav` 的直接子节点」锚定开关行，因此 0.2.1 与 0.2.2 上位置都正确（见「实现说明」）。
 - Host 端只使用 Node 内置模块与 DSH 既有服务（`webServer`、`connection`、`sessionPersistence`、`workspaceRegistry`、`sessions`、`agents`），不引入新的运行时依赖。
 - 浏览器端通过 `dsh.bundle` + `exports["./client"]` 加载，与 `@deepseek-ai/dsh-client-ui-workspace` 的 slot 契约配合。
 
@@ -74,7 +76,7 @@ dsh plugin --profile web add link:<本仓库绝对路径>     # 本地开发
 
 - 删除入口使用官方 slot `sidebar.workspaces.session.menu.item`（`order: 500`，`danger`）。
 - 删除通过 Host 的受认证路由 `POST /api/session-cleaner/delete` 完成；该路由复用 `connection.requestRejection()` 的 Host/Origin/Cookie 校验，并在任何破坏性操作前停止运行中的 Agent、检查残留活动（`workspace/session-activity`）。
-- 归档开关是官方 `sidebar.panellist`（面板列表）下方的一行自绘 React 行：先读取实时面板行的 CSS Modules 类名以匹配外观，再插入到「自动化任务」行之后；归档筛选通过 WorkspaceBrowser 暴露的 store actions 驱动（`setArchivedFilter`），并以后备的「视图选项」菜单点击路径兜底。
+- 归档开关是官方 `sidebar.panellist`（面板列表）下方的一行自绘 React 行：先读取实时面板行的 CSS Modules 类名以匹配外观，再插入到「自动化任务」行之后；插入位置锚定在 `nav` 的**直接子节点**（0.2.2 起是包着按钮的 `div.panelEntry`，更早版本就是按钮本身），因此不会挤进面板行的 flex 容器里。归档筛选通过 WorkspaceBrowser 暴露的 store actions 驱动（`setArchivedFilter`），并以后备的「视图选项」菜单点击路径兜底。
 - 全局归档可见性由插件接管：开关打开时筛选为 `show`（所有工作区归档会话可见），关闭时筛选为 `default` 并隐藏所有归档行；一帧级 guard 属性保证隐藏从不闪烁。
 
 ## 已知限制
@@ -82,7 +84,7 @@ dsh plugin --profile web add link:<本仓库绝对路径>     # 本地开发
 - 已打开但空闲的会话被删除后，Host 内存里的 Session 对象仍会保留到重启（DSH 没有公开的释放接口），但磁盘日志不会重建、侧栏行会立即消失；只有仍停在旧标签页里并继续写入该会话的极端情况可能写入失败。发布版参考实现同样有此限制。
 - 删除正在运行该会话 Agent 的操作会先停止 Agent；若限时内停不下来则整次删除中止（不删任何内容）。
 - 插件开启期间会接管内置归档筛选：开关关闭时，「视图选项 → 全部对话（显示已归档）」不再显示归档会话；这是「默认隐藏」需求的直接结果。要看/取消归档某个归档会话，先打开侧栏的归档开关。
-- 侧栏开关行的注入依赖内置面板列表的 DOM 结构（`nav` 面板行 + 本地化标签）；DSH 大版本升级后可能需要适配。
+- 侧栏开关行的注入依赖内置面板列表的 DOM 结构（`nav` 面板行 + 本地化标签）；插件已容忍「行被容器包裹」这一变化（0.2.2 的 `div.panelEntry`），但若未来 DSH 不再是「`nav` 直接子节点即一行」或改了「自动化任务」的标签，仍需按新版适配。
 - 折叠的工作区分组不会渲染其会话行，展开后才能看到该工作区的归档会话。
 
 ## 仓库结构
