@@ -503,9 +503,19 @@ async function startPluginRoute(t, options = {}) {
     ...options.waterfall === undefined ? {} : { waterfall: options.waterfall },
   });
   assert.ok(harness.route !== undefined, 'route registered');
-  const { origin } = await startRouteServer(t, harness.route.handler);
-  return { origin, ctx: harness.ctx, root, workspace };
+  // DSH 0.3+ calls a route handler as (req, res, peer) after admitting it in
+  // WebServer. Without `peer` this exercises the legacy DSH 0.2.x call shape.
+  const handler = options.peer === undefined
+    ? harness.route.handler
+    : (req, res) => harness.route.handler(req, res, options.peer);
+  const { origin } = await startRouteServer(t, handler);
+  return { origin, ctx: harness.ctx, root, workspace, route: harness.route };
 }
+
+test('the WebServer route requires authentication', () => {
+  const harness = installPluginHarness({});
+  assert.equal(harness.route.auth, 'required', 'DSH 0.3+ must guard the route before invoking the plugin');
+});
 
 test('GET /health answers 200 JSON', async (t) => {
   const { origin } = await startPluginRoute(t, { services: { connection: { requestRejection: () => undefined } } });
@@ -513,6 +523,43 @@ test('GET /health answers 200 JSON', async (t) => {
   assert.equal(response.status, 200);
   assert.deepEqual(response.json, { ok: true, plugin: 'session-cleaner' });
   assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+
+test('DSH 0.3 admitted-peer requests succeed without the removed connection service', async (t) => {
+  const { origin } = await startPluginRoute(t, { peer: { id: 'admitted-peer' } });
+  const health = await requestJson(origin, '/api/session-cleaner/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.json, { ok: true, plugin: 'session-cleaner' });
+  assert.equal(health.headers.get('cache-control'), 'no-store');
+});
+
+test('DSH 0.3 relies on WebServer admission instead of re-running the legacy fence', async (t) => {
+  let fenceCalls = 0;
+  const { origin } = await startPluginRoute(t, {
+    peer: { id: 'admitted-peer' },
+    services: {
+      connection: {
+        requestRejection() {
+          fenceCalls += 1;
+          throw new Error('a stale connection fence must not be consulted on DSH 0.3');
+        },
+      },
+    },
+  });
+  const response = await requestJson(origin, '/api/session-cleaner/health');
+  assert.equal(response.status, 200);
+  assert.equal(fenceCalls, 0);
+});
+
+test('DSH 0.3 admitted-peer deletion removes the session without a connection service', async (t) => {
+  const { origin, root, workspace, route } = await startPluginRoute(t, { peer: { id: 'admitted-peer' } });
+  assert.equal(route.auth, 'required');
+  const directory = await createStoredSession(root, { id: SESSION_ID, cwd: CWD });
+  const response = await postJson(origin, '/api/session-cleaner/delete', { sessionId: SESSION_ID });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.json, { ok: true, sessionId: SESSION_ID });
+  assert.equal(existsSync(directory), false);
+  assert.deepEqual(workspace.detached, [SESSION_ID]);
 });
 
 test('the connection fence rejects unauthenticated requests', async (t) => {

@@ -1,6 +1,7 @@
 /**
  * Host plugin entry: registers the authenticated `/api/session-cleaner` route
- * on `ctx.webServer` and serves permanent Session deletion. See DESIGN.md
+ * on `ctx.webServer` (DSH 0.3+ admits it in WebServer; DSH 0.2.x delegates to
+ * the host handler's connection fence) and serves permanent Session deletion. See DESIGN.md
  * § Feature 1.
  *
  * The route exists only while this fiber is alive: the registration's disposer
@@ -17,7 +18,7 @@ export const name = 'session-cleaner';
 
 /**
  * The route needs the Web server to exist. Every other service
- * (`connection`, `sessionPersistence`, `sessions`, `agents`,
+ * (`connection` on DSH 0.2.x, `sessionPersistence`, `sessions`, `agents`,
  * `workspaceRegistry`) is read lazily at request time, so the plugin still
  * loads when an optional service is absent from the profile.
  */
@@ -34,6 +35,10 @@ export function apply(ctx) {
         webCtx.webServer.register({
           kind: 'prefix',
           path: ROUTE_PREFIX,
+          // DSH 0.3+ default; explicit so the server-side guard is part of
+          // this route's contract. DSH 0.2.x ignores the field and the
+          // handler keeps its legacy connection fence.
+          auth: 'required',
           handler: createSessionCleanerHandler(webCtx),
         }),
       'session-cleaner: /api/session-cleaner route',

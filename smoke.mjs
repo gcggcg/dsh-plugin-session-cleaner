@@ -43,7 +43,7 @@ check('package identity and entry points', () => {
   assert.equal(packageJson.main, 'index.js');
   assert.equal(packageJson.exports['.'], './index.js');
   assert.equal(packageJson.exports['./client'], './client.js');
-  assert.match(packageJson.engines.dsh, /0\.2\.1-rc\.3/);
+  assert.equal(packageJson.engines.dsh, '>=0.3.0-rc.3 <0.4.0-0');
   assert.equal(packageJson.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(packageJson.dsh.client.platform, 'web');
   assert.ok(Array.isArray(packageJson.dsh.client.inject));

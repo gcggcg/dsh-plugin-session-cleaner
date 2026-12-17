@@ -32,7 +32,7 @@ One DSH bundle plugin that adds two sidebar features to the DeepSeek Harness Web
    original per-workspace toggle in the workspace folder row `...` menu, which the user
    rejected because it needed repeat clicks and per-workspace visits.
 
-DSH target: `>=0.2.1-rc.3 <0.3.0-0` (installed build 0.2.1-rc.3). Node/Electron
+DSH target: `>=0.3.0-rc.3 <0.4.0-0` (installed build 0.3.0-rc.3). Node/Electron
 `D:\...\app.asar` internals were researched from the packaged bundles; the summary lives
 in this file.
 
@@ -67,13 +67,17 @@ registers one HTTP route on `ctx.webServer` (service available because the profi
 `@deepseek-ai/dsh-web-app`):
 
 ```js
-{ kind: 'prefix', path: '/api/session-cleaner', handler }
+{ kind: 'prefix', path: '/api/session-cleaner', auth: 'required', handler }
 ```
 
-Handlers MUST call `ctx.get('connection').requestRejection(req)` first and answer
-`401`/`403` when it returns a status; this reuses the exact browser-cookie / Host /
-Origin fence of the built-in `/api` bridge. Accept only `POST` + `application/json`,
-read at most 64 KiB, and answer JSON.
+DSH 0.3 authenticates routes in `WebServer`: a route registered with
+`auth: 'required'` is only dispatched after the server's browser-cookie / Host /
+Origin and `peer` admission, and the admitted `peer` is passed as the handler's
+third argument. `connection.requestRejection()` no longer exists there. The
+handler trusts that admitted peer; only when no peer is supplied (legacy server)
+does it fall back to `ctx.get('connection').requestRejection(req)` and answer
+`401`/`403`, failing closed when that service is missing. Accept only `POST` +
+`application/json`, read at most 64 KiB, and answer JSON.
 
 `POST /api/session-cleaner/delete` body `{ "sessionId": string }`
 
@@ -271,9 +275,18 @@ list replaces it.
   anchors on the nav child that owns the row wrapper, and the placement is re-asserted on
   every reconcile (see "Feature 2"). No DSH API changed: `sidebar.panellist`,
   `sidebar.workspaces.session.menu.item`, `setArchivedFilter` and the
-  `dsh.workspace.view.v5` store are all unchanged in 0.2.2-rc.5.
-- Tests (post-fix, all green): `node smoke.mjs` 8/8, `npm test` 44/44,
-  `npm run test:e2e` 11/11, optional `npm run test:desktop` 9/9.
+   `dsh.workspace.view.v5` store are all unchanged in 0.2.2-rc.5.
+   (5) 0.3.0 — DSH 0.3.0-rc.3 removed `connection.requestRejection()` and moved
+   route admission into `WebServer`. The session-cleaner route now declares
+   `auth: 'required'` and accepts the server-admitted `peer`; the old fence is
+   only a no-peer fallback. Permanent deletion works again through the current
+   DSH Web server. DSH 0.3 also hides blank non-current sessions itself even
+   with archived rows shown, so the E2E fixture seeder only archives logs that
+   contain a persisted `user/message`.
+- Tests on DSH 0.3.0-rc.3 (all green): `node smoke.mjs` 8/8, `npm test` 48/48,
+  `npm run test:e2e` 11/11. The optional real-Desktop shell check was not part
+  of the 0.3.0 release run; E2E drives the packaged DSH 0.3.0-rc.3 Web server
+  from the desktop distribution in Playwright Chromium.
 - Recon facts the implementation depends on are recorded in
   `docs/dom-recon.md`; if a future DSH build changes the workspace menu DOM or
   the WorkspaceBrowser props, that file is the first place to update.

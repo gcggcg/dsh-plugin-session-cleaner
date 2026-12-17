@@ -10,6 +10,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile, access } from 'node:fs/pro
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { zstdDecompressSync } from 'node:zlib';
 
 import { CLI, ELECTRON, HOME, PLUGIN_PACKAGE, PLUGIN_ROOT, PORT, PROFILE, PROFILE_DIR, SEED } from './config.mjs';
 
@@ -87,9 +88,11 @@ export async function ensureProfile() {
  * The seed's own `archivedSessionIds` may reference sessions without local logs
  * (ghosts that never render), so a deterministic archived-visibility fixture is
  * seeded too: for each workspace, the first session that (a) is listed in that
- * workspace, (b) has a log directory in the seed, and (c) is not pinned, is
+ * workspace, (b) has a non-blank log in the seed, and (c) is not pinned, is
  * marked archived. Those ids are written to `e2e-archived-fixtures.json` for
- * the suite to assert against.
+ * the suite to assert against. DSH 0.3 hides every blank non-current session
+ * even when archived rows are shown, so logs holding only configuration events
+ * cannot serve as visible archived fixtures.
  *
  * @returns {Promise<boolean>} whether a seed snapshot was available.
  */
@@ -124,7 +127,88 @@ async function seedCredentials() {
 }
 
 /**
- * Mark one log-backed session per workspace as archived in the isolated home.
+ * Extract the structurally complete Zstandard frames from a DSH session log.
+ * DSH appends one frame per durable event batch; `zstdDecompressSync` decodes
+ * a single frame, so a concatenated log must be split before decoding.
+ * @param {Buffer} buffer - complete session log bytes.
+ * @returns {Array<{ start: number, end: number }>} frame byte ranges in order.
+ */
+function zstdFrameRanges(buffer) {
+  const magic = 0xFD2FB528;
+  const ranges = [];
+  let offset = 0;
+  while (buffer.length - offset >= 4 && buffer.readUInt32LE(offset) === magic) {
+    const start = offset;
+    offset += 4;
+    if (offset >= buffer.length) break;
+    const descriptor = buffer.readUInt8(offset);
+    offset += 1;
+    if ((descriptor & 0x18) !== 0) break;
+    const contentSizeFlag = descriptor >>> 6;
+    const singleSegment = (descriptor & 0x20) !== 0;
+    const checksum = (descriptor & 0x04) !== 0;
+    const dictionaryFlag = descriptor & 0x03;
+    const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
+    const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag;
+    const headerBytes = (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
+    if (buffer.length - offset < headerBytes) break;
+    offset += headerBytes;
+    let complete = false;
+    while (buffer.length - offset >= 3) {
+      const blockHeader = buffer.readUIntLE(offset, 3);
+      offset += 3;
+      const lastBlock = (blockHeader & 1) !== 0;
+      const blockType = (blockHeader >>> 1) & 0x03;
+      const blockSize = blockHeader >>> 3;
+      if (blockType === 3) return ranges;
+      const payloadBytes = blockType === 1 ? 1 : blockSize;
+      if (buffer.length - offset < payloadBytes) break;
+      offset += payloadBytes;
+      if (lastBlock) {
+        complete = true;
+        break;
+      }
+    }
+    if (!complete) break;
+    if (checksum) {
+      if (buffer.length - offset < 4) break;
+      offset += 4;
+    }
+    ranges.push({ start, end: offset });
+  }
+  return ranges;
+}
+
+/**
+ * Whether a session log contains an accepted user prompt. Blank sessions hold
+ * only setup records (permissions, sandbox, agent preset, seed markers).
+ * @param {string} logPath - absolute path to the session's JSONL log.
+ * @returns {Promise<boolean>} true once a `user/message` row is found.
+ */
+async function hasPersistedPrompt(logPath) {
+  const buffer = await readFile(logPath);
+  for (const { start, end } of zstdFrameRanges(buffer)) {
+    let text;
+    try {
+      text = zstdDecompressSync(buffer.subarray(start, end)).toString('utf8');
+    } catch {
+      return false;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      if (line.length === 0) continue;
+      try {
+        if (JSON.parse(line)?.type === 'user/message') return true;
+      } catch {
+        /* ignore a malformed row and keep looking for evidence of a prompt */
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Mark one non-blank, log-backed session per workspace as archived in the
+ * isolated home.
  * @returns {Promise<Array<{ id: string, workspaceKey: string }>>} the fixture rows.
  */
 async function seedArchivedFixtures() {
@@ -134,16 +218,26 @@ async function seedArchivedFixtures() {
   const archived = new Set(json.global.archivedSessionIds ?? []);
   const pinned = new Set(json.global.pinnedSessionIds ?? []);
   const sessionsRoot = join(HOME, 'sessions');
-  const onDisk = new Set();
+  const logPaths = new Map();
   if (existsSync(sessionsRoot)) {
     for (const project of await readdir(sessionsRoot)) {
-      for (const entry of await readdir(join(sessionsRoot, project))) onDisk.add(entry);
+      for (const entry of await readdir(join(sessionsRoot, project))) {
+        for (const name of ['session.v4.jsonl.zstd', 'session.v4.jsonl']) {
+          const path = join(sessionsRoot, project, entry, name);
+          if (existsSync(path)) {
+            logPaths.set(entry, path);
+            break;
+          }
+        }
+      }
     }
   }
   const fixtures = [];
   for (const [workspaceId, workspace] of Object.entries(json.tables.workspaces ?? {})) {
     for (const sessionId of workspace.sessionIds ?? []) {
-      if (archived.has(sessionId) || pinned.has(sessionId) || !onDisk.has(sessionId)) continue;
+      const logPath = logPaths.get(sessionId);
+      if (archived.has(sessionId) || pinned.has(sessionId) || logPath === undefined) continue;
+      if (!(await hasPersistedPrompt(logPath))) continue;
       archived.add(sessionId);
       fixtures.push({ id: sessionId, workspaceKey: `workspace:${workspaceId}` });
       break;

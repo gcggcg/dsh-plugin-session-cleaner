@@ -1,11 +1,14 @@
 /**
- * HTTP half of the host plugin: one authenticated route on `ctx.webServer`
+ * HTTP half of the host plugin: one protected route on `ctx.webServer`
  * that serves `GET /api/session-cleaner/health` and
  * `POST /api/session-cleaner/delete`.
  *
  * Safety properties (DESIGN.md § Feature 1):
- * - every request passes the built-in connection fence first, exactly like the
- *   `/api` bridge (`401`/`403` plain text when it rejects);
+ * - DSH 0.3+ authenticates the route in `WebServer` and hands admitted requests
+ *   to the handler with their `peer`;
+ * - on DSH 0.2.x the server delegates that check to the handler, so the
+ *   original built-in connection fence (`401`/`403` plain text) is retained as
+ *   the legacy path;
  * - only `POST` + `application/json` bodies of at most 64 KiB are accepted;
  * - answers are JSON with stable error codes, never thrown out of the handler.
  *
@@ -27,13 +30,13 @@ const DELETE_ENDPOINT = '/delete';
 /**
  * Build the Web-server handler bound to one plugin context.
  * @param {object} ctx - host plugin context (services read lazily per request).
- * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>}
+ * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, peer?: object) => Promise<void>}
  *   a handler that always answers and never rejects.
  */
 export function createSessionCleanerHandler(ctx) {
-  return async function handleSessionCleanerRequest(req, res) {
+  return async function handleSessionCleanerRequest(req, res, peer) {
     try {
-      await dispatch(ctx, req, res);
+      await dispatch(ctx, req, res, peer);
     } catch (error) {
       logWarn(ctx, `session-cleaner: unexpected failure while serving ${String(req?.url)}: ${messageOf(error)}`);
       try {
@@ -55,8 +58,8 @@ export function createSessionCleanerHandler(ctx) {
 }
 
 /** Authenticate, route, and answer one request. */
-async function dispatch(ctx, req, res) {
-  if (!authenticate(ctx, req, res)) return;
+async function dispatch(ctx, req, res, peer) {
+  if (!authenticate(ctx, req, res, peer)) return;
 
   const pathname = requestPath(req);
   if (pathname === undefined) {
@@ -80,12 +83,26 @@ async function dispatch(ctx, req, res) {
 }
 
 /**
- * Apply the exact browser-cookie / Host / Origin fence of the built-in `/api`
- * bridge. A missing fence service fails closed: without it no request may be
- * trusted.
+ * Decide whether a request reached the handler with its trust already checked.
+ *
+ * DSH 0.3+ (the WebServer route is registered with `auth: 'required'`) only
+ * invokes the handler after its own browser-cookie / Host / Origin and Peer
+ * admission, passing the admitted `peer` as the third argument. That replaces
+ * the removed `connection.requestRejection` service.
+ *
+ * DSH 0.2.x passes no peer and has no server-side route authorization, so the
+ * original connection fence is still required there. A missing/legacy-fence
+ * service fails closed. Keeping this branch means one package works before and
+ * after the server-side admission change.
+ * @param {object} ctx - host plugin context.
+ * @param {object} req - incoming request.
+ * @param {object} res - outgoing response.
+ * @param {object | undefined} peer - admitted peer supplied by DSH 0.3+.
  * @returns {boolean} whether dispatch may continue.
  */
-function authenticate(ctx, req, res) {
+function authenticate(ctx, req, res, peer) {
+  if (peer !== undefined) return true;
+
   let connection;
   try {
     connection = typeof ctx?.get === 'function' ? ctx.get('connection') : undefined;

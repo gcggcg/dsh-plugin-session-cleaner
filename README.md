@@ -66,17 +66,21 @@ dsh plugin --profile web add link:<本仓库绝对路径>     # 本地开发
 
 ## 兼容性
 
-- DSH `>=0.2.1-rc.3 <0.3.0-0`（内置 workspace 菜单与 Session 存储布局按该版本实现）。
-  0.2.2 起 DSH 把侧栏每个面板行包进了 `div.panelEntry`（新增钉住/收起与「更多」菜单），插件按
-  「`nav` 的直接子节点」锚定开关行，因此 0.2.1 与 0.2.2 上位置都正确（见「实现说明」）。
-- Host 端只使用 Node 内置模块与 DSH 既有服务（`webServer`、`connection`、`sessionPersistence`、`workspaceRegistry`、`sessions`、`agents`），不引入新的运行时依赖。
+- DSH `>=0.3.0-rc.3 <0.4.0-0`。已在打包的 DSH Desktop 0.3.0-rc.3 所带 Web 服务上
+  （Playwright 隔离实例）验证侧栏归档开关、归档会话显示 / 隐藏、会话行菜单、
+  打开过的会话删除与确认弹窗。
+- DSH 0.3 调整了 Web 路由鉴权与侧栏面板行结构：路由在 `WebServer` 注册时必须声明
+  `auth: 'required'`，鉴权通过后服务器会把已准入的 `peer` 作为第三个参数传给处理器；
+  侧栏每个面板行由 `div.panelEntry` 包裹（内部可能还有按钮宿主）。插件分别按新的路由契约和
+  「`nav` 的直接子节点」锚定方式适配（见「实现说明」）。
+- Host 端只使用 Node 内置模块与 DSH 既有服务（`webServer`、`sessionPersistence`、`workspaceRegistry`、`sessions`、`agents`），不引入新的运行时依赖。
 - 浏览器端通过 `dsh.bundle` + `exports["./client"]` 加载，与 `@deepseek-ai/dsh-client-ui-workspace` 的 slot 契约配合。
 
 ## 实现说明
 
 - 删除入口使用官方 slot `sidebar.workspaces.session.menu.item`（`order: 500`，`danger`）。
-- 删除通过 Host 的受认证路由 `POST /api/session-cleaner/delete` 完成；该路由复用 `connection.requestRejection()` 的 Host/Origin/Cookie 校验，并在任何破坏性操作前停止运行中的 Agent、检查残留活动（`workspace/session-activity`）。
-- 归档开关是官方 `sidebar.panellist`（面板列表）下方的一行自绘 React 行：先读取实时面板行的 CSS Modules 类名以匹配外观，再插入到「自动化任务」行之后；插入位置锚定在 `nav` 的**直接子节点**（0.2.2 起是包着按钮的 `div.panelEntry`，更早版本就是按钮本身），因此不会挤进面板行的 flex 容器里。归档筛选通过 WorkspaceBrowser 暴露的 store actions 驱动（`setArchivedFilter`），并以后备的「视图选项」菜单点击路径兜底。
+- 删除通过 Host 的受认证路由 `POST /api/session-cleaner/delete` 完成；路由以 `auth: 'required'` 注册，由 DSH 0.3 的 `WebServer` 完成 Host/Origin/Cookie 与 `peer` 准入后才调用处理器；没有已准入 `peer` 的旧服务器仍走原 `connection.requestRejection()` 兼容分支并在服务缺失时拒绝请求。删除在任何破坏性操作前停止运行中的 Agent、检查残留活动（`workspace/session-activity`）。
+- 归档开关是官方 `sidebar.panellist`（面板列表）下方的一行自绘 React 行：先读取实时面板行的 CSS Modules 类名以匹配外观，再插入到「自动化任务」行之后；插入位置锚定在 `nav` 的**直接子节点**（`div.panelEntry`），不会挤进面板行的 flex 容器里。归档筛选通过 WorkspaceBrowser 暴露的 store actions 驱动（`setArchivedFilter`），并以后备的「视图选项」菜单点击路径兜底。
 - 全局归档可见性由插件接管：开关打开时筛选为 `show`（所有工作区归档会话可见），关闭时筛选为 `default` 并隐藏所有归档行；一帧级 guard 属性保证隐藏从不闪烁。
 
 ## 已知限制
@@ -86,6 +90,7 @@ dsh plugin --profile web add link:<本仓库绝对路径>     # 本地开发
 - 插件开启期间会接管内置归档筛选：开关关闭时，「视图选项 → 全部对话（显示已归档）」不再显示归档会话；这是「默认隐藏」需求的直接结果。要看/取消归档某个归档会话，先打开侧栏的归档开关。
 - 侧栏开关行的注入依赖内置面板列表的 DOM 结构（`nav` 面板行 + 本地化标签）；插件已容忍「行被容器包裹」这一变化（0.2.2 的 `div.panelEntry`），但若未来 DSH 不再是「`nav` 直接子节点即一行」或改了「自动化任务」的标签，仍需按新版适配。
 - 折叠的工作区分组不会渲染其会话行，展开后才能看到该工作区的归档会话。
+- DSH 0.3 自身会隐藏没有已接受用户消息的空白会话（仅当前会话例外），即使内置选项切到「显示已归档」也一样。本插件不会绕过这条内置规则，因此这类从未开始对话的归档会话不会出现在侧栏；此限制与插件开关无关。
 
 ## 仓库结构
 
@@ -105,7 +110,7 @@ DESIGN.md            设计与团队契约（不随包发布）
 
 ```bash
 node smoke.mjs                 # 静态/模块冒烟测试（清单、词典、slot 注册、Host 入口）
-npm test                       # Host 单元测试（node:test，44 项）
+npm test                       # Host 单元测试（node:test，48 项）
 npm run setup:e2e              # 一次性：准备隔离实例（playwright-core + 会话种子 + profile）
 npm run test:e2e               # 隔离 DSH Web 实例 + Playwright 端到端（11 项：冷/热会话删除、归档显示/隐藏等）
 npm run test:desktop           # 可选：真实 Desktop 外壳（dsh-app://app）9 项检查，缺少打包应用时自动 SKIP
